@@ -21,7 +21,21 @@ export const authRouter = Router();
 // DECISIÓN: secreto del JWT desde env (JWT_SECRET). En dev hay un fallback para no frenar el
 // desarrollo; en producción es obligatorio (ver README §11). Sin refresh tokens: el token dura
 // 30 días, suficiente para una app personal.
-const JWT_SECRET = process.env.JWT_SECRET ?? 'dev-gymlog-secret-cambialo-en-produccion';
+const DEV_FALLBACK_SECRET = 'dev-gymlog-secret-cambialo-en-produccion';
+
+// DECISIÓN: fail-fast en producción. El fallback de dev está publicado en el repo: si el server
+// arrancara con él, cualquiera que lea el código puede firmar un token válido para cualquier
+// usuario. Preferimos que el deploy muera con un error claro a que quede corriendo inseguro.
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET es obligatorio en producción (falta la variable de entorno)');
+  }
+  if (process.env.JWT_SECRET === DEV_FALLBACK_SECRET) {
+    throw new Error('JWT_SECRET no puede ser el valor de desarrollo: usá uno largo y aleatorio');
+  }
+}
+
+const JWT_SECRET = process.env.JWT_SECRET ?? DEV_FALLBACK_SECRET;
 const TOKEN_TTL = '30d';
 
 type Credentials = { username: string; password: string };

@@ -17,6 +17,15 @@ import { analysisRouter } from './analysis';
 import { HttpError } from './http';
 
 const app = express();
+
+// DECISIÓN: Render pone exactamente un proxy delante del servicio, así que confiamos en el
+// primer salto de X-Forwarded-For. Sin esto, req.ip es la IP interna del proxy (la misma para
+// todos) y el rate limit de /auth pasa a ser un único bucket global: cualquiera puede quemar
+// los 20 intentos y dejar el login caído para todos. Es 1 y NO true a propósito: con true,
+// Express toma la IP más a la izquierda del header, que el cliente puede falsificar para
+// evadir el rate limit.
+app.set('trust proxy', 1);
+
 // CORS: en dev (sin CORS_ORIGIN) se permite cualquier origen; en producción se limita a los
 // dominios del frontend (CORS_ORIGIN puede ser uno o varios separados por coma).
 const corsOrigin = process.env.CORS_ORIGIN;
