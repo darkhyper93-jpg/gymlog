@@ -76,9 +76,30 @@ test('commit — el nombre del ejercicio sí es obligatorio y no puede ir vacío
   assert.equal(okParse.success, true);
 });
 
+// El frontend manda name: null cuando el usuario deja vacio el titulo (cleanForCommit hace
+// nullIfEmpty('')), y una rutina pegada en texto plano casi nunca trae titulo. .default() en Zod
+// solo dispara con undefined, asi que ese null tiene que caer igual en el default.
 test('commit — sin nombre de rutina cae en el default "Rutina importada"', () => {
-  const parsed = CommitRoutineSchema.parse({ days: [{ exercises: [{ name: 'Remo' }] }] });
-  assert.equal(parsed.name, 'Rutina importada');
+  const casos: Array<[string, unknown]> = [
+    ['omitida',      { days: [{ exercises: [{ name: 'Remo' }] }] }],
+    ['null',         { name: null, days: [{ exercises: [{ name: 'Remo' }] }] }],
+    ['vacia',        { name: '', days: [{ exercises: [{ name: 'Remo' }] }] }],
+    ['solo espacios',{ name: '   ', days: [{ exercises: [{ name: 'Remo' }] }] }],
+  ];
+  for (const [label, body] of casos) {
+    const r = CommitRoutineSchema.safeParse(body);
+    assert.equal(r.success, true, `name ${label} deberia parsear`);
+    if (r.success) assert.equal(r.data.name, 'Rutina importada', `name ${label}`);
+  }
+});
+
+test('commit — un titulo de rutina real se conserva y se trimea', () => {
+  const r = CommitRoutineSchema.parse({ name: '  Full body  ', days: [{ exercises: [{ name: 'Remo' }] }] });
+  assert.equal(r.name, 'Full body');
+});
+
+test('commit — un titulo que no es string sigue siendo invalido', () => {
+  assert.equal(CommitRoutineSchema.safeParse({ name: 42, days: [{ exercises: [{ name: 'Remo' }] }] }).success, false);
 });
 
 test('commit — se respetan los topes de 14 días y 40 ejercicios por día', () => {

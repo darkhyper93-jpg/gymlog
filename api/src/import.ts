@@ -98,7 +98,20 @@ importRouter.post('/commit', async (req, res) => {
   const parsed = CommitRoutineSchema.safeParse(req.body);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
-    throw new HttpError(400, 'Rutina inválida: ' + (first?.message ?? 'datos incorrectos'));
+    // El mensaje de Zod solo dice el tipo esperado ("expected string, received null"), no en qué
+    // campo: sin la ruta, un error de validación acá es indiagnosticable desde el celular.
+    // days.0.exercises.2.name → "día 1, ejercicio 3, name".
+    const ruta = (first?.path ?? [])
+      .map((seg, i, all) => {
+        if (typeof seg === 'number') return '';
+        if (seg === 'days') return `día ${Number(all[i + 1] ?? 0) + 1}`;
+        if (seg === 'exercises') return `ejercicio ${Number(all[i + 1] ?? 0) + 1}`;
+        return String(seg);
+      })
+      .filter(Boolean)
+      .join(', ');
+    const detalle = first?.message ?? 'datos incorrectos';
+    throw new HttpError(400, `Rutina inválida${ruta ? ` (${ruta})` : ''}: ${detalle}`);
   }
   const routine = parsed.data;
 

@@ -62,8 +62,20 @@ export const CommitExerciseSchema = z.object({
   name: z.string().trim().min(1).max(80),
   ...plannedExerciseBase,
 });
+// DECISIÓN: el título ausente cae en este nombre. Antes esto era `.default('Rutina importada')`,
+// que NUNCA se aplicaba: .default() solo dispara con `undefined` y el frontend manda `null`
+// cuando el input del título quedó vacío (cleanForCommit → nullIfEmpty('')). Una rutina pegada
+// en texto plano casi nunca trae título, así que el commit fallaba con "expected string,
+// received null". Acá null, undefined y '' caen los tres en el default; un valor que no sea
+// string sigue siendo inválido.
+const NOMBRE_RUTINA_POR_DEFECTO = 'Rutina importada';
+
 export const CommitRoutineSchema = z.object({
-  name: z.string().trim().min(1).max(120).default('Rutina importada'),
+  name: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((v) => (v && v.trim() !== '' ? v.trim() : NOMBRE_RUTINA_POR_DEFECTO))
+    .pipe(z.string().max(120)),
   days: z.array(
     z.object({
       name: z.string().trim().max(60).nullable().default(null),
