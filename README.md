@@ -205,9 +205,30 @@ Rutinas [V2]:
 · PATCH  /routine-day-exercises/:itemId    — reordena item { order }
 · DELETE /routine-day-exercises/:itemId    — quita ejercicio del día
 
+Grupos musculares custom [importar-rutinas]:
+· GET    /muscle-groups        — built-in ∪ los custom del usuario
+· POST   /muscle-groups        — crea un grupo custom { name }
+· DELETE /muscle-groups/:id    — borra un grupo custom
+
+Peso corporal, macros y export [V3]:
+· GET    /body-weight          — historial de peso corporal del usuario
+· POST   /body-weight          — registra un peso { weight, date? }
+· DELETE /body-weight/:id      — borra un registro
+· GET    /export               — descarga todos los datos del usuario
+
+Notificaciones push [V3]:
+· GET    /push/subscription    — estado de la suscripción del usuario
+· POST   /push/subscribe       — guarda/actualiza la suscripción { endpoint, keys, notifyTime }
+· DELETE /push/subscribe       — elimina la suscripción
+· POST   /push/send-daily      — lo llama el cron externo; NO usa JWT, exige el header
+                                 x-cron-secret === CRON_SECRET (sin esa env responde 503)
+
 Importar rutinas [importar-rutinas]:
 · POST   /import/parse         — extrae texto de archivo o texto pegado, llama a Gemini y devuelve preview JSON (NO guarda nada)
 · POST   /import/commit        — persiste la rutina confirmada en transacción (dedup ejercicios, crea rutina+días+ítems con plan)
+  Errores de /import/parse: 400 (sin texto/tipo no soportado) · 413 (>50 000 caracteres) ·
+  422 (archivo corrupto o salida del LLM inválida) · 503 (falta GEMINI_API_KEY) ·
+  504 (Gemini superó los 90s) · 502 (Gemini saturado o error real, ya con un reintento hecho)
 
 Logros [V2]:
 · GET    /achievements         — todas las defs + estado desbloqueado del usuario
@@ -227,19 +248,36 @@ Todos validan el input externo y devuelven el envelope { success, data } (o
 ══════════════════════════════════════════════════════════════════════════════
 
 gymlog/
-└── api/                      backend
-    ├── prisma/
-    │   ├── schema.prisma     definición de las tablas
-    │   └── dev.db            la base SQLite local (se crea sola con db push)
-    ├── src/
-    │   ├── server.ts         arma Express, cors, json, monta las rutas
-    │   ├── db.ts             la conexión a Prisma (export const prisma)
-    │   └── exercises.ts      router con los endpoints de ejercicios
-    ├── .env                  DATABASE_URL="file:./dev.db"
-    ├── package.json          dependencias y el script "dev"
-    └── tsconfig.json         config de TypeScript
+├── api/                      backend (Express 5 + TypeScript + Prisma)
+│   ├── prisma/
+│   │   └── schema.prisma     definición de las tablas (provider postgresql)
+│   ├── src/
+│   │   ├── server.ts         arma Express, trust proxy, cors, json, monta las rutas
+│   │   ├── db.ts             la conexión a Prisma (export const prisma)
+│   │   ├── http.ts           HttpError + ok(): el envelope { success, data }
+│   │   ├── auth.ts           register/login, requireAuth, getUserId
+│   │   ├── time.ts           helpers de día local Uruguay (el server corre en UTC)
+│   │   ├── exercises.ts      · sets.ts · routines.ts · muscle-groups.ts
+│   │   ├── achievements.ts   · body-weight.ts · export.ts · push.ts
+│   │   ├── import.ts         subida de archivos + extracción de texto
+│   │   ├── analysis.ts       motor puro de autorregulación + endpoints read-only
+│   │   ├── lib/llm.ts        prompt + llamada a Gemini + schemas Zod del preview/commit
+│   │   └── *.test.ts         tests con node --test (npm test)
+│   ├── .env                  secretos locales (NO se sube; ver .env.example)
+│   ├── package.json          dependencias y los scripts "dev" y "test"
+│   └── tsconfig.json         config de TypeScript
+└── web/                      frontend (React 19 + Vite + Tailwind v4)
+    └── src/
+        ├── main.tsx · App.tsx    estado de tab/subView (sin router, a propósito)
+        ├── index.css            tokens de diseño en @theme (colores, tipografía)
+        ├── api/                 una función tipada por entidad; client.ts desempaqueta
+        │                        el envelope y adjunta el JWT
+        ├── hooks/               un hook de datos por entidad
+        ├── components/          pantallas y UI (ui.tsx = Modal, StateView, Spinner…)
+        ├── timer/               contexto del timer de descanso
+        └── sw.ts                service worker (PWA)
 
-(La carpeta del frontend, web/, se crea en los próximos pasos.)
+Regla: un archivo de rutas por entidad, sin controller/service/repository. Ver §3.
 
 
 ══════════════════════════════════════════════════════════════════════════════
@@ -264,35 +302,63 @@ Prisma van con npx (no npm).
 10. ESTADO ACTUAL Y ROADMAP
 ══════════════════════════════════════════════════════════════════════════════
 
-Hecho:
-· [x] Backend corriendo (Express + TypeScript, ruta /health).
-· [x] Base de datos y tablas (Prisma + SQLite, Exercise y WorkoutSet).
-· [x] Endpoints de ejercicios: crear, listar, editar (PATCH) y borrar (DELETE) — probados.
-· [x] Endpoints de series y "última vez" (POST /sets, /last, /sets historial) — probados.
-· [x] Validación de input + handler de error central con envelope { success, error }.
-· [x] Frontend: scaffold (Vite + React + TS + Tailwind v4, mobile-first, tokens centralizados).
-· [x] Frontend: pantalla de ejercicios (lista, agregar, editar objetivo, borrar) con 4 estados.
-· [x] Frontend: pantalla de registrar hoy (elegir ejercicio, ver objetivo + última vez,
-      cargar series rápido con prefill inteligente y alta optimista) con 4 estados.
-· [x] Rediseño visual (header fijo, tarjetas, fuente Inter, iconos SVG, más aire).
-· [x] Grupo muscular por ejercicio: select obligatorio al crear y ejercicios agrupados en
-      secciones por grupo (1 columna en celular, 2 en pantalla ancha).
-· [x] Login (tabla User + bcrypt + JWT): register/login, rutas /exercises y /sets protegidas,
-      frontend con pantalla de login, token persistido, logout y vuelta al login ante un 401.
-· [x] Datos separados por usuario (Exercise.userId; todos los endpoints filtran por el token).
-· [x] Rediseño visual V2 (UI generada con Stitch y portada al stack): login con tabs, cards con
-      hover, modales, RIR en acento, grilla por grupo muscular. Grupo "antebrazo" agregado.
-· [x] Deploy: backend y frontend en Render, base en Supabase/Postgres. Verificado de punta a
-      punta desde el celu (2026-06-23). UptimeRobot mantiene la API despierta.
+Todo lo de abajo está EN PRODUCCIÓN y en uso (Render + Supabase). `main` es la rama viva; las
+ramas de feature ya están mergeadas.
 
-· [x] V2 — Rutinas personalizadas con sub-días (Routine / RoutineDay / RoutineDayExercise).
-· [x] V2 — Timer de descanso SVG (Exercise.restSeconds, arranca al cargar serie).
-· [x] V2 — Gráficos de progreso SVG (Top set / Volumen / 1RM estimado por día, en ProgressScreen).
-· [x] V2 — PRs auto-detectados: peso máximo y 1RM Epley, toast de celebración en RegisterScreen.
-· [x] V2 — Logros: 10 logros estáticos evaluados en POST /sets, pantalla AchievementsScreen.
-· [x] V2 — Navegación de 4 tabs (Ejercicios / Rutinas / Progreso / Logros), bottom-nav mobile.
+V1 — núcleo:
+· [x] Backend Express + TypeScript, Prisma, envelope { success, data } y handler de error central.
+· [x] Ejercicios: crear, listar, editar, borrar (con grupo muscular).
+· [x] Series y "última vez": POST /sets, /last, historial; agrupado por día LOCAL (no UTC).
+· [x] Login (User + bcrypt + JWT), datos aislados por usuario en TODOS los endpoints.
+· [x] Frontend React + Vite + Tailwind v4, mobile-first, 4 estados en cada pantalla.
+· [x] Rediseño visual V2 (Stitch portado al stack, tokens centralizados en index.css).
+· [x] Deploy: backend y frontend en Render, Postgres en Supabase. UptimeRobot mantiene la API
+      despierta. Verificado de punta a punta desde el celular.
 
-V2 COMPLETO (rama v2-postre, 2026-06-24). Pendiente: merge a main + deploy manual en Render.
+V2 — rutinas y postre (rama v2-postre, mergeada):
+· [x] Rutinas personalizadas con sub-días (Routine → RoutineDay → RoutineDayExercise).
+· [x] Timer de descanso SVG sin dependencias.
+· [x] Gráficos de progreso SVG (Top set / Volumen / 1RM estimado).
+· [x] PRs auto-detectados (peso máximo y 1RM Epley) + toast de celebración.
+· [x] Logros: 10 logros estáticos evaluados server-side.
+· [x] Navegación de 4 tabs sin router (bottom-nav en mobile).
+
+V3 — adiciones (rama v3-adiciones, mergeada):
+· [x] Peso corporal (BodyWeight) con su pantalla y gráfico.
+· [x] Macros + agua diaria (Mifflin-St Jeor, cálculo en el cliente).
+· [x] Notificaciones push (Web Push + VAPID), disparadas por cron externo con CRON_SECRET.
+· [x] Export de datos del usuario.
+
+Importar rutinas (rama feat/importar-rutinas, mergeada):
+· [x] Subida de txt / pdf / docx / xlsx / xls / csv (5 MB máx) o texto pegado.
+· [x] Extracción a JSON con Gemini (gemini-2.5-flash) vía REST, key solo en el backend.
+· [x] Preview editable antes de guardar; commit transaccional con dedup de ejercicios.
+· [x] Plan por ítem de rutina (plannedSets/Reps/Rir/restSeconds/note) — modelo B2.
+
+Ejercicio simple + grupos custom (rama fix/import-docx-min y siguientes, mergeada):
+· [x] Exercise = solo nombre + grupo muscular; el plan vive en el ítem de rutina.
+· [x] Grupos musculares personalizados por usuario (modelo MuscleGroup + router).
+· [x] El import infiere el grupo, editable en el preview.
+
+Autorregulación (rama feat/subir-bajar-peso, mergeada):
+· [x] Motor puro en analysis.ts (suggestLoad + detectStall), testeado con node --test.
+· [x] Endpoints GET /analysis/* de SOLO LECTURA, scopeados por userId.
+· [x] Toggle Routine.autoDeloadEnabled (default OFF) con guard server-side de activación.
+· [x] Frontend: sugerencia por ejercicio + banner de deload. Nada se auto-aplica.
+
+Endurecimiento de producción (rama fix/prod-hardening, 2026-09-01):
+· [x] `trust proxy` en Express: sin esto req.ip era la IP del proxy de Render y el rate limit
+      de /auth era un único bucket global (cualquiera podía dejar el login caído para todos).
+· [x] Import: causa del 502 identificada y corregida (ver §11).
+· [x] JWT_SECRET con fail-fast en producción; el server no arranca con el secreto de dev.
+· [x] npm audit: web 8 high → 3, api 5 high → 3 (las que quedan son de build, ver §11).
+· [x] Tests del parseo de import (restToSeconds + defaults de los schemas): 31 tests en total.
+
+Pendiente / próximo:
+· [ ] Deploy de fix/prod-hardening (Render NO auto-deploya: hay que dispararlo a mano).
+· [ ] PWA: queda ÚLTIMA de todo, cuando el resto esté estable.
+· [ ] Opcional, anotado y NO hecho: tokenVersion para revocar JWT (hoy un token filtrado vale
+      30 días sin forma de matarlo), y RLS de Supabase (no aplica: la Data API está apagada).
 
 
 ══════════════════════════════════════════════════════════════════════════════
@@ -396,6 +462,40 @@ V2 COMPLETO (rama v2-postre, 2026-06-24). Pendiente: merge a main + deploy manua
   no por ejercicio. Sello constante en la UI: "Sugerencia — vos decidís".
 
 
+· [hardening] `trust proxy = 1` en server.ts. Render pone un proxy adelante: sin esto Express
+  ignora X-Forwarded-For, req.ip es la IP interna del proxy (la MISMA para todos) y el rate
+  limit de /auth deja de ser por usuario para volverse un único bucket global de 20 intentos
+  cada 15 min — cualquiera podía quemarlo y dejar el login caído para todos. Es 1 y NO true a
+  propósito: con true, Express toma la IP más a la izquierda del header, que el cliente
+  falsifica para evadir el rate limit.
+· [hardening] Causa del 502 del import, medida (no supuesta). Los logs de prod solo mostraban
+  AbortError: abortábamos nosotros, Gemini nunca fallaba. Midiendo la MISMA request contra el
+  free tier salieron 27.5s, 46.2s, 61.5s y 68.2s: la latencia la domina la cola del free tier,
+  NO el tamaño del documento. Con un tope de 30s el import fallaba de a ratos por diseño.
+  Tres cambios: (a) presupuesto de 90s para toda la operación; (b) thinking apagado
+  (thinkingConfig.thinkingBudget = 0) — medido en 0 tokens de thinking y misma extracción, es
+  trabajo que no aportaba nada; (c) el prompt pide OMITIR las claves ausentes en vez de
+  mandarlas en null, lo que bajó la salida de 6983 a 4092 tokens (−41%) extrayendo los mismos
+  90 ejercicios. Eso es seguro porque cada campo del schema Zod tiene .default(null), y hay
+  tests que lo fijan (src/llm.test.ts).
+· [hardening] Un reintento único ante 429/5xx de Gemini, compartiendo el mismo presupuesto de
+  90s (no 90s por intento). El free tier devuelve 503 "high demand" de forma transitoria y eso
+  llegaba al usuario como un 502 indistinguible de un error real.
+· [hardening] JWT_SECRET con fail-fast: en producción el server NO arranca si la env falta o si
+  es el valor de dev que está publicado en el repo. Antes caía silenciosamente al fallback, que
+  era la única brecha real que marcaba ANALISIS-IDEAS-Y-SEGURIDAD.md (Parte 3-A).
+· [hardening] npm audit al 2026-09-01: web 8 high → 3, api 5 high → 3. Las 6 que quedan son
+  todas de BUILD, no de runtime: sharp/@vite-pwa/assets-generator (taparlas exige bajar
+  vite-plugin-pwa a 0.18.2, que rompe la PWA) y deepmerge-ts vía el CLI de Prisma (taparla
+  exige bajar Prisma a 6.12.0). Se decidió NO correr `npm audit fix --force` por eso.
+· [hardening] `xlsx` movido del paquete npm (abandonado, con prototype pollution y ReDoS sin
+  fix) al tarball oficial de SheetJS: "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz".
+  Era la única vulnerabilidad que corría en RUNTIME sobre archivos subidos por el usuario. La
+  API es idéntica (XLSX.read + sheet_to_csv), verificado. OJO: el build de Render tiene que
+  poder alcanzar cdn.sheetjs.com.
+· [hardening] gemini-2.5-flash-lite ya NO está disponible para cuentas nuevas (404 de la API),
+  así que no es una alternativa para abaratar/acelerar el import.
+
 ══════════════════════════════════════════════════════════════════════════════
 12. DEPLOY (PRODUCCIÓN: SUPABASE + RENDER)
 ══════════════════════════════════════════════════════════════════════════════
@@ -422,13 +522,23 @@ B) Backend (Render → Web Service, raíz: api/)
        CORS_ORIGIN   = (la URL pública del frontend, ej. https://gymlog-web.onrender.com)
        GEMINI_API_KEY = (key de Google AI Studio — https://aistudio.google.com/apikey)
                         Obligatoria para /import/parse. Sin ella el endpoint devuelve 503.
+       VAPID_PUBLIC_KEY  = (npx web-push generate-vapid-keys) — notificaciones push
+       VAPID_PRIVATE_KEY = (idem; la privada NUNCA sale del backend)
+       CRON_SECRET   = (valor largo y aleatorio) — lo manda el cron externo en el header
+                       x-cron-secret a POST /push/send-daily. Sin esta env el endpoint
+                       responde 503 y no ejecuta nada.
      PORT lo inyecta Render solo.
+     NODE_ENV=production lo setea Render solo, y es lo que activa el fail-fast de JWT_SECRET:
+     si esa variable no está cargada, el deploy muere al arrancar con un error explícito.
+     Verificá que JWT_SECRET esté seteada en Render ANTES de desplegar este cambio.
 
 C) Frontend (Render → Static Site, raíz: web/)
    - Build command:    npm install && npm run build
    - Publish directory: dist
-   - Variable de entorno:
+   - Variables de entorno:
        VITE_API_URL = (la URL pública del backend, ej. https://gymlog-api.onrender.com)
+       VITE_VAPID_PUBLIC_KEY = (la MISMA clave pública VAPID del backend; si no coinciden, el
+                                navegador rechaza la suscripción a notificaciones)
      (Vite la incrusta en el build; si cambia, hay que volver a buildear.)
 
 D) Orden y verificación
