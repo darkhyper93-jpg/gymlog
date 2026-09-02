@@ -19,6 +19,12 @@
 
   --radius-xl: 1rem;
 
+  /* Alto del header fijo (wordmark + subtítulo + py-3). Lo necesita cualquier barra que
+     tenga que quedar pegada JUSTO debajo del header, como la de modo selección en
+     Ejercicios: sin esto el valor se copia a mano y queda desincronizado si cambia el
+     header. Genera la utilidad top-header. */
+  --spacing-header: 68px;
+
   /* Tipografía: Inter con fallback al sistema (genera la utilidad font-sans). */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 

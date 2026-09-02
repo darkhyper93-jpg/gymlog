@@ -53,11 +53,23 @@ export function useExercises() {
   // lista queda mintiendo sobre lo que realmente se borró; acá se saca de la lista SOLO lo que
   // el servidor confirmó y se devuelve qué falló para poder decirlo.
   const removeMany = useCallback(
-    async (ids: string[]): Promise<{ deleted: string[]; failed: string[] }> => {
+    async (
+      ids: string[],
+    ): Promise<{ deleted: string[]; failed: Array<{ id: string; message: string }> }> => {
       const results = await Promise.allSettled(ids.map((id) => deleteExercise(id)));
       const deleted: string[] = [];
-      const failed: string[] = [];
-      results.forEach((r, i) => (r.status === 'fulfilled' ? deleted : failed).push(ids[i]));
+      // Se guarda el motivo, no solo el id: "no se pudieron borrar 2" sin la razón deja al
+      // usuario sin saber si fue la sesión vencida, la red o el server.
+      const failed: Array<{ id: string; message: string }> = [];
+      results.forEach((r, i) => {
+        if (r.status === 'fulfilled') deleted.push(ids[i]);
+        else {
+          failed.push({
+            id: ids[i],
+            message: r.reason instanceof Error ? r.reason.message : 'Error desconocido',
+          });
+        }
+      });
       if (deleted.length > 0) {
         const gone = new Set(deleted);
         setExercises((prev) => prev.filter((ex) => !gone.has(ex.id)));

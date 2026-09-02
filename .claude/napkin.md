@@ -19,6 +19,19 @@
 4. **[2026-09-01] Bash SI anda en este repo usando paths estilo /c/Users/... (no C:\Users\...)**
    Do instead: usar Bash con rutas /c/... ; el cwd PERSISTE entre llamadas, asi que un `cd api` de una llamada rompe el `cd api` de la siguiente — pasa rutas absolutas.
 
+5. **[2026-09-02] Un 500 con envelope generico no dice nada: el handler de error central de server.ts NO loguea**
+   Do instead: para diagnosticar un 500, patchear temporalmente el handler con un `console.error(err)` y
+   restaurarlo desde una copia (`cp server.ts /tmp/bak` antes), no de memoria. Asi aparecio el P2028 del import.
+
+6. **[2026-09-02] Las transacciones de Prisma mueren a los 5s por default y la base esta en otro continente**
+   Do instead: contar los roundtrips DENTRO de una `$transaction` antes de darla por buena. Un `findFirst`+`create`
+   por item en un loop parece inocente y con datos reales es P2028 "Transaction not found". Batchear con
+   findMany/createMany primero, subir el timeout despues (import/commit quedo en 5,7s en caliente).
+
+7. **[2026-09-02] Probar endpoints contra prod se puede sin ensuciar: usuario temporal + deleteMany al final**
+   Do instead: registrar `probe-e2e-<timestamp>` por HTTP, correr el flujo completo y borrarlo con prisma
+   (onDelete: Cascade se lleva todo). Confirmar despues que el conteo de usuarios reales quedo igual.
+
 ## Shell & Command Reliability
 1. **[2026-06-30] pdf-parse npm instala v2.x (ESM, clase PDFParse) — NO v1.x**
    Do instead: usar `new PDFParse({ data: buffer })` y `.getText()`, no la funcion de v1 ni subpaths `lib/pdf-parse.js`.
@@ -26,7 +39,7 @@
 2. **[2026-06-23] Prisma fijado en 6.x — no subir a 7.x**
    Do instead: verificar que package.json tenga `"prisma": "^6.x"` antes de cualquier install o upgrade. La 7.x rompe config e import del cliente.
 
-2. **[2026-06-23] `npx tsc --noEmit` en api/ para typecheck (no build)**
+3. **[2026-06-23] `npx tsc --noEmit` en api/ para typecheck (no build)**
    Do instead: `cd C:\...\api; npx tsc --noEmit` en PowerShell (salida vacía = sin errores).
 
 ## Domain Behavior Guardrails

@@ -102,22 +102,20 @@ export function ExercisesScreen({ onSelect }: { onSelect: (exercise: Exercise) =
     }
     // Los que sí se borraron ya salieron de la lista; quedan seleccionados solo los que
     // fallaron, para poder reintentar sin volver a buscarlos uno por uno.
-    setSelected(new Set(failed));
-    setBulkError(
-      failed.length === 1
-        ? 'No se pudo borrar 1 ejercicio. Quedó seleccionado para reintentar.'
-        : `No se pudieron borrar ${failed.length} ejercicios. Quedaron seleccionados para reintentar.`,
-    );
+    setSelected(new Set(failed.map((f) => f.id)));
+    const cuantos =
+      failed.length === 1 ? 'No se pudo borrar 1 ejercicio' : `No se pudieron borrar ${failed.length} ejercicios`;
+    setBulkError(`${cuantos} (${failed[0].message}). Quedaron seleccionados para reintentar.`);
   }
 
   return (
     <div className="flex flex-col gap-6">
       {/* Barra de acciones: en modo selección la reemplaza la barra de selección.
-          sticky top-[68px] = alto exacto del header fijo de la app, para que "Borrar N" siga
-          alcanzable con el pulgar después de scrollear una lista larga. */}
+          top-header = el alto del header fijo (token --spacing-header en index.css), para que
+          "Borrar N" siga alcanzable con el pulgar después de scrollear una lista larga. */}
       {selecting ? (
         <div
-          className="sticky top-[68px] z-10 -mx-4 flex items-center gap-2.5 border-b border-border
+          className="sticky top-header z-10 -mx-4 flex items-center gap-2.5 border-b border-border
             bg-surface px-4 py-2.5"
         >
           <IconButton aria-label="Salir del modo selección" onClick={exitSelection}>
@@ -318,6 +316,10 @@ function ConfirmDeleteManyModal({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  // Si algún ejercicio vino SIN setsCount (backend viejo todavía desplegado), el ?? 0 haría
+  // que el total diera 0 y el banner desapareciera justo cuando más falta hace: la advertencia
+  // de cascada es la razón de existir de este modal. En ese caso se avisa sin el número.
+  const cuentaDesconocida = exercises.some((ex) => ex.setsCount === undefined);
   const totalSets = exercises.reduce((acc, ex) => acc + (ex.setsCount ?? 0), 0);
   const title =
     exercises.length === 1 ? 'Borrar 1 ejercicio' : `Borrar ${exercises.length} ejercicios`;
@@ -325,15 +327,24 @@ function ConfirmDeleteManyModal({
   return (
     <Modal title={title} onClose={onCancel}>
       <div className="flex flex-col gap-4.5">
-        {totalSets > 0 && (
+        {(cuentaDesconocida || totalSets > 0) && (
           <div className="flex gap-3 rounded-xl border border-danger/35 bg-danger/10 p-3.5">
             <AlertTriangleIcon className="mt-px h-5 w-5 shrink-0 text-danger" />
             <p className="text-[13px] leading-relaxed text-fg">
-              Se borran también{' '}
-              <strong className="font-bold">
-                {totalSets === 1 ? '1 serie' : `${totalSets} series`}
-              </strong>{' '}
-              registradas. No se puede deshacer.
+              {cuentaDesconocida ? (
+                <>
+                  Se borran también <strong className="font-bold">todas las series</strong>{' '}
+                  registradas de estos ejercicios. No se puede deshacer.
+                </>
+              ) : (
+                <>
+                  Se borran también{' '}
+                  <strong className="font-bold">
+                    {totalSets === 1 ? '1 serie' : `${totalSets} series`}
+                  </strong>{' '}
+                  registradas. No se puede deshacer.
+                </>
+              )}
             </p>
           </div>
         )}

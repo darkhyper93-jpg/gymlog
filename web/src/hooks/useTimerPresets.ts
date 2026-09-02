@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimerPreset } from '../types';
 import { createTimerPreset, deleteTimerPreset, listTimerPresets } from '../api/timerPresets';
 
@@ -13,13 +13,19 @@ export function useTimerPresets(enabled = true) {
   const [status, setStatus] = useState<Status>('loading');
   const [error, setError] = useState<string | null>(null);
 
+  // Si ya cargamos alguna vez, revalidar NO vuelve a 'loading': la sección de cronómetro
+  // recarga sus presets cada vez que se abre, y sin esto la grilla ya cargada desaparecía
+  // detrás de un spinner por un instante en cada apertura.
+  const yaCargo = useRef(false);
+
   const load = useCallback(async () => {
-    setStatus('loading');
+    if (!yaCargo.current) setStatus('loading');
     setError(null);
     try {
       const data = await listTimerPresets();
       setPresets(data);
       setStatus('ready');
+      yaCargo.current = true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error desconocido');
       setStatus('error');
@@ -31,6 +37,10 @@ export function useTimerPresets(enabled = true) {
     // esto vería los presets del anterior hasta que resuelva el GET.
     if (!enabled) {
       setPresets([]);
+      // Se resetea también el flag: el próximo usuario que entre tiene que ver su estado de
+      // carga de verdad, no la lista vacía del anterior haciéndose pasar por "ya cargado".
+      yaCargo.current = false;
+      setStatus('loading');
       return;
     }
     void load();

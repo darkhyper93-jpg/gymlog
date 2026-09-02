@@ -15,8 +15,12 @@ import { AlertTriangleIcon, PauseIcon, PlayIcon, RotateCcwIcon, TimerIcon, XIcon
 // ajuste "entre ejercicios" (que antes vivía suelto en Macros) y el interruptor del arranque
 // automático. Se abre con el icono del header, desde cualquier pantalla.
 
+// Espejo de los topes de api/src/timer-presets.ts, que es la fuente de verdad: acá solo
+// evitan el viaje al servidor para mostrar el error antes. Si allá cambian, cambiar acá.
 const MIN_SECONDS = 5;
 const MAX_SECONDS = 3600;
+
+// Duración que muestra el reloj cuando no hay cuenta corriendo ni ningún preset guardado.
 const FALLBACK_SECONDS = 90;
 
 function clockOf(seconds: number): string {
@@ -128,6 +132,10 @@ export function TimerModal({
     setActionError(null);
     try {
       await removePreset(id);
+      // Salir del modo edición al borrar el último: el botón "Listo" se va con la grilla
+      // (solo se muestra si hay presets) y si no, el modo queda encendido sin forma de
+      // apagarlo — el próximo preset que agregues nace con la × de borrar puesta.
+      if (presets.length <= 1) setEditing(false);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'No se pudo borrar el preset');
     }
@@ -139,10 +147,15 @@ export function TimerModal({
     setActionError(null);
   }
 
+  // Solo dígitos, y el campo vacío NO se guarda.
+  // Number('') es 0, así que con un `Number.isInteger(n) && n >= 0` a secas, borrar el campo
+  // para reescribir el número guardaba 0 al instante y apagaba el descanso entre ejercicios
+  // sin que el usuario lo pidiera. Number() además acepta '0x10' (16) y '1e2' (100).
   function handleRestBetween(raw: string) {
     setRestBetween(raw);
-    const n = Number(raw);
-    if (Number.isInteger(n) && n >= 0 && n <= MAX_SECONDS) saveRestBetweenExercises(n);
+    if (!/^\d+$/.test(raw.trim())) return;
+    const n = Number(raw.trim());
+    if (n <= MAX_SECONDS) saveRestBetweenExercises(n);
   }
 
   const tileBase =

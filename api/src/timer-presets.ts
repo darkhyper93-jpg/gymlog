@@ -58,9 +58,11 @@ timerPresetsRouter.get('/', async (req, res) => {
 
 // POST /timer-presets — crea { seconds }.
 // DECISIÓN: es IDEMPOTENTE. Si ya existe un preset con ese valor devuelve el que ya estaba
-// (200) en vez de un 409. Así el alta manual y el auto-guardado del import usan el mismo
-// camino sin que el cliente tenga que preguntar antes si existe, que es justo la carrera que
-// el unique([userId, seconds]) evita.
+// (200) en vez de un 409, así el cliente nunca tiene que preguntar antes si existe.
+// El findUnique es solo para distinguir 200 de 201: el alta va por upsert y NO por create
+// porque entre las dos queries hay una ventana real (doble tap en "Guardar" desde el celu
+// manda dos POST). Con create, el segundo choca contra el unique y sale un 500 genérico;
+// con upsert devuelve el que quedó, que es justo lo que el endpoint promete.
 timerPresetsRouter.post('/', async (req, res) => {
   const userId = getUserId(req);
   const seconds = parseSeconds(req.body);
@@ -73,8 +75,10 @@ timerPresetsRouter.post('/', async (req, res) => {
     return;
   }
 
-  const created = await prisma.timerPreset.create({
-    data: { userId, seconds, source: 'manual' satisfies PresetSource },
+  const created = await prisma.timerPreset.upsert({
+    where: { userId_seconds: { userId, seconds } },
+    update: {},
+    create: { userId, seconds, source: 'manual' satisfies PresetSource },
   });
   ok(res, created, 201);
 });
