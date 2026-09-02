@@ -48,5 +48,24 @@ export function useExercises() {
     setExercises((prev) => prev.filter((ex) => ex.id !== id));
   }, []);
 
-  return { exercises, status, error, reload: load, add, edit, remove };
+  // Borrado múltiple: N DELETE /exercises/:id en paralelo, sin endpoint batch.
+  // DECISIÓN: allSettled y no Promise.all. Con all, el primer rechazo abandona el resto y la
+  // lista queda mintiendo sobre lo que realmente se borró; acá se saca de la lista SOLO lo que
+  // el servidor confirmó y se devuelve qué falló para poder decirlo.
+  const removeMany = useCallback(
+    async (ids: string[]): Promise<{ deleted: string[]; failed: string[] }> => {
+      const results = await Promise.allSettled(ids.map((id) => deleteExercise(id)));
+      const deleted: string[] = [];
+      const failed: string[] = [];
+      results.forEach((r, i) => (r.status === 'fulfilled' ? deleted : failed).push(ids[i]));
+      if (deleted.length > 0) {
+        const gone = new Set(deleted);
+        setExercises((prev) => prev.filter((ex) => !gone.has(ex.id)));
+      }
+      return { deleted, failed };
+    },
+    [],
+  );
+
+  return { exercises, status, error, reload: load, add, edit, remove, removeMany };
 }

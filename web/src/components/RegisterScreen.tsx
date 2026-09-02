@@ -7,6 +7,7 @@ import { muscleGroupLabel } from '../muscleGroups';
 import { Button, Card, Chip, NumberField, SectionLabel, Spinner, StateView } from './ui';
 import { AlertTriangleIcon, CheckCircleIcon, GripVerticalIcon, PencilIcon, PlusIcon, TrashIcon, TrendingUpIcon } from './icons';
 import { useRestTimerActions } from '../timer/restTimerContexts';
+import { loadAutoStart, loadRestBetweenExercises } from '../timer/timerSettings';
 import { todayKeyMVD } from '../time';
 import { Toast } from './Toast';
 import type { DragEndEvent } from '@dnd-kit/core';
@@ -32,12 +33,16 @@ export function RegisterScreen({
   const handleAddSet = useCallback(
     async (input: { weight: number; reps: number; rir?: number; date?: string; note?: string; isLastSet?: boolean }) => {
       const { weightPR, oneRmPR, achievements } = await addSet(input);
-      // El SetForm decide qué duración pasar según "última serie"
-      if (input.isLastSet) {
-        const between = loadRestBetweenExercises();
-        if (between > 0) timer.start(between);
-      } else if (plannedRestSeconds != null && plannedRestSeconds > 0) {
-        timer.start(plannedRestSeconds);
+      // El SetForm decide qué duración pasar según "última serie".
+      // El arranque automático se puede apagar desde la sección de cronómetro: se lee acá y
+      // no al montar, para que apagarlo tenga efecto en la serie siguiente sin recargar.
+      if (loadAutoStart()) {
+        if (input.isLastSet) {
+          const between = loadRestBetweenExercises();
+          if (between > 0) timer.start(between);
+        } else if (plannedRestSeconds != null && plannedRestSeconds > 0) {
+          timer.start(plannedRestSeconds);
+        }
       }
       if (achievements.length > 0) {
         setToast(`Logro: ${achievements[0].title}`);
@@ -439,26 +444,6 @@ function SetText({ set }: { set: WorkoutSet }) {
       {set.rir != null && <span className="ml-1.5 font-medium text-accent">— RIR {set.rir}</span>}
     </>
   );
-}
-
-// ─── Descanso entre ejercicios (Feature 2) ───────────────────────────────────
-
-const REST_BETWEEN_KEY = 'rest-between-exercises';
-const REST_BETWEEN_DEFAULT = 180;
-
-export function loadRestBetweenExercises(): number {
-  try {
-    const raw = localStorage.getItem(REST_BETWEEN_KEY);
-    if (raw !== null) {
-      const n = Number(raw);
-      if (Number.isInteger(n) && n > 0) return n;
-    }
-  } catch { /* noop */ }
-  return REST_BETWEEN_DEFAULT;
-}
-
-export function saveRestBetweenExercises(seconds: number) {
-  localStorage.setItem(REST_BETWEEN_KEY, String(seconds));
 }
 
 // ─── Helpers locales ─────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@ import { HttpError, ok } from './http.js';
 import { extractRoutine, CommitRoutineSchema } from './lib/llm.js';
 import { fullInclude } from './routines.js';
 import { getAllowedMuscleGroups, normalizeMg } from './muscle-groups.js';
+import { presetSecondsFromRoutine } from './timer-presets.js';
 
 export const importRouter = Router();
 
@@ -129,26 +130,38 @@ importRouter.post('/commit', async (req, res) => {
 
   const created = await prisma.$transaction(async (tx) => {
     // 1) Resolver/crear ejercicios por nombre (case-insensitive, scopeado userId).
-    //    La dedup en el mismo import evita duplicados entre días.
+    // DECISIÓN: se traen TODOS los ejercicios del usuario de una sola query y el cruce se
+    // hace en memoria, en vez de un findFirst por nombre. El camino anterior hacía ~2 idas y
+    // vueltas POR EJERCICIO dentro de la transacción; con una rutina de 4 días × 8 ejercicios
+    // eran más de 60 contra el pooler de Supabase y se comía el timeout de 5s de Prisma
+    // (P2028: "Transaction not found"), o sea que ningún import de tamaño real cerraba.
+    // Acá son 3 queries fijas, sin importar cuán grande sea la rutina.
+    const propios = await tx.exercise.findMany({
+      where: { userId },
+      select: { id: true, name: true },
+    });
+    const nameToId = new Map<string, string>(propios.map((e) => [e.name.toLowerCase(), e.id]));
+
     // DECISIÓN: muscleGroup solo se setea al CREAR el ejercicio; si ya existía, no se
     // pisa su categorización previa.
-    const nameToId = new Map<string, string>();
+    const faltantes = new Map<string, { name: string; muscleGroup: string | null }>();
     for (const day of routine.days) {
       for (const ex of day.exercises) {
         const key = ex.name.toLowerCase();
-        if (nameToId.has(key)) continue;
-        const existing = await tx.exercise.findFirst({
-          where: { userId, name: { equals: ex.name, mode: 'insensitive' } },
-        });
-        const id =
-          existing?.id ??
-          (
-            await tx.exercise.create({
-              data: { name: ex.name, userId, muscleGroup: resolveMuscleGroup(ex.muscleGroup) },
-            })
-          ).id;
-        nameToId.set(key, id);
+        if (nameToId.has(key) || faltantes.has(key)) continue;
+        faltantes.set(key, { name: ex.name, muscleGroup: resolveMuscleGroup(ex.muscleGroup) });
       }
+    }
+    if (faltantes.size > 0) {
+      const nuevos = [...faltantes.values()];
+      await tx.exercise.createMany({ data: nuevos.map((n) => ({ ...n, userId })) });
+      // Match exacto (sin 'insensitive') a propósito: son los nombres que acabamos de insertar
+      // con esa misma capitalización, así que no hace falta el índice case-insensitive.
+      const recienCreados = await tx.exercise.findMany({
+        where: { userId, name: { in: nuevos.map((n) => n.name) } },
+        select: { id: true, name: true },
+      });
+      for (const e of recienCreados) nameToId.set(e.name.toLowerCase(), e.id);
     }
 
     // 2) Crear la rutina al final del orden.
@@ -157,7 +170,18 @@ importRouter.post('/commit', async (req, res) => {
       data: { name: routine.name, userId, order: (last?.order ?? -1) + 1 },
     });
 
-    // 3) Crear días + ítems con campos planeados.
+    // 3) Días uno por uno (createMany no devuelve los ids y los necesitamos para los ítems)
+    //    y TODOS los ítems en un solo createMany, por el mismo motivo que el paso 1.
+    const items: Array<{
+      routineDayId: string;
+      exerciseId: string;
+      order: number;
+      plannedSets: number | null;
+      plannedReps: string | null;
+      plannedRir: string | null;
+      restSeconds: number | null;
+      note: string | null;
+    }> = [];
     for (const [di, day] of routine.days.entries()) {
       const dayRow = await tx.routineDay.create({
         data: {
@@ -167,27 +191,46 @@ importRouter.post('/commit', async (req, res) => {
         },
       });
       for (const [ei, ex] of day.exercises.entries()) {
-        await tx.routineDayExercise.create({
-          data: {
-            routineDayId: dayRow.id,
-            exerciseId: nameToId.get(ex.name.toLowerCase())!,
-            order: ei,
-            plannedSets: ex.plannedSets,
-            plannedReps: ex.plannedReps,
-            plannedRir: ex.plannedRir,
-            restSeconds: ex.restSeconds,
-            note: ex.note,
-          },
+        items.push({
+          routineDayId: dayRow.id,
+          exerciseId: nameToId.get(ex.name.toLowerCase())!,
+          order: ei,
+          plannedSets: ex.plannedSets,
+          plannedReps: ex.plannedReps,
+          plannedRir: ex.plannedRir,
+          restSeconds: ex.restSeconds,
+          note: ex.note,
         });
       }
     }
+    if (items.length > 0) await tx.routineDayExercise.createMany({ data: items });
 
-    // 4) Devolver rutina completa (mismo shape que GET /routines).
+    // 4) Auto-guardar los descansos de la rutina como presets del cronómetro.
+    // DECISIÓN: va DENTRO de la transacción y con skipDuplicates, no con un check previo.
+    // El unique([userId, seconds]) es el que decide: los valores que ya existían se saltan
+    // solos y los nuevos entran, sin carrera posible si se importan dos rutinas a la vez.
+    // No cambia la respuesta del endpoint (sigue devolviendo la rutina) para no romper el
+    // frontend: la pantalla del cronómetro recarga sus presets sola.
+    const segundos = presetSecondsFromRoutine(
+      routine.days.flatMap((d) => d.exercises.map((ex) => ex.restSeconds)),
+    );
+    if (segundos.length > 0) {
+      await tx.timerPreset.createMany({
+        data: segundos.map((seconds) => ({ userId, seconds, source: 'import' })),
+        skipDuplicates: true,
+      });
+    }
+
+    // 5) Devolver rutina completa (mismo shape que GET /routines).
     return tx.routine.findUniqueOrThrow({
       where: { id: routineRow.id },
       include: fullInclude,
     });
-  });
+  },
+  // El default de Prisma son 5s de transacción y 2s de espera por conexión. Con el paso 1 y
+  // el 3 ya batcheados alcanzan de sobra, pero la base está en otro continente y el pooler
+  // puede tardar: el margen extra evita que un pico de latencia tire un import ya validado.
+  { timeout: 20_000, maxWait: 10_000 });
 
   ok(res, created, 201);
 });

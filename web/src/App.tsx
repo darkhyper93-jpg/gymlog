@@ -9,13 +9,15 @@ import { MacrosScreen } from './components/MacrosScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { NavBar, TopNav } from './components/NavBar';
 import { IconButton } from './components/ui';
-import { ChevronLeftIcon, LogOutIcon } from './components/icons';
+import { ChevronLeftIcon, LogOutIcon, TimerIcon } from './components/icons';
 import { useAuth } from './hooks/useAuth';
+import { useTimerPresets } from './hooks/useTimerPresets';
 import { NotificationButton, NotificationModal } from './components/NotificationSettings';
 import { useIosInstall } from './hooks/useIosInstall';
 import { IosInstallModal } from './components/IosInstallModal';
 import { RestTimerProvider } from './timer/RestTimerContext';
 import { RestTimer } from './components/RestTimer';
+import { TimerModal } from './components/TimerModal';
 
 // DECISIÓN: sin router (igual que V1). Con 5 tabs + sub-vista register, un par de estados
 // sigue siendo más simple que añadir react-router a este proyecto pequeño.
@@ -37,10 +39,14 @@ type SubView =
 export default function App() {
   const { isAuthed, logout } = useAuth();
   const { eligible: iosEligible } = useIosInstall();
+  // Los presets del cronómetro se cargan UNA vez acá: los comparten el widget flotante y la
+  // sección de cronómetro, así que tienen que ser la misma lista y el mismo estado.
+  const timerPresets = useTimerPresets(isAuthed);
   const [tab, setTab] = useState<Tab>('ejercicios');
   const [subView, setSubView] = useState<SubView>(null);
   const [showNotifs, setShowNotifs] = useState(false);
   const [showIosInstall, setShowIosInstall] = useState(false);
+  const [showTimer, setShowTimer] = useState(false);
 
   if (!isAuthed) return <LoginScreen />;
 
@@ -95,6 +101,9 @@ export default function App() {
                 Instalar
               </button>
             )}
+            <IconButton aria-label="Cronómetro" onClick={() => setShowTimer(true)}>
+              <TimerIcon className="h-5 w-5" />
+            </IconButton>
             <NotificationButton onClick={() => setShowNotifs(true)} />
             <IconButton aria-label="Cerrar sesión" onClick={logout}>
               <LogOutIcon className="h-5 w-5" />
@@ -134,7 +143,19 @@ export default function App() {
       <NavBar tab={tab} onChange={handleTabChange} />
 
       {/* Timer global — visible en cualquier pantalla */}
-      <RestTimer />
+      <RestTimer presets={timerPresets.presets} />
+
+      {showTimer && (
+        <TimerModal
+          presets={timerPresets.presets}
+          status={timerPresets.status}
+          error={timerPresets.error}
+          reload={timerPresets.reload}
+          addPreset={timerPresets.add}
+          removePreset={timerPresets.remove}
+          onClose={() => setShowTimer(false)}
+        />
+      )}
 
       {showNotifs && <NotificationModal onClose={() => setShowNotifs(false)} />}
       {showIosInstall && <IosInstallModal onClose={() => setShowIosInstall(false)} />}

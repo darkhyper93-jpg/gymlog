@@ -1,8 +1,8 @@
 import { useState, useRef } from 'react';
+import type { TimerPreset } from '../types';
 import { useRestTimerActions, useRestTimerState } from '../timer/restTimerContexts';
+import { formatPreset } from '../timer/format';
 import { GripVerticalIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from './icons';
-
-const PRESETS = [60, 90, 120, 180] as const;
 
 const STORAGE_KEY = 'rest-timer-pos';
 
@@ -40,7 +40,10 @@ function Ring({ progress, done }: { progress: number; done: boolean }) {
   );
 }
 
-export function RestTimer() {
+// Los presets llegan por prop y no por hook propio: son los MISMOS que muestra la sección de
+// cronómetro, así que se cargan una vez en App y se comparten. Duplicar el fetch acá haría dos
+// GET por arranque y dejaría las dos listas desincronizadas al agregar o borrar un preset.
+export function RestTimer({ presets }: { presets: TimerPreset[] }) {
   const { remaining, total, running, active } = useRestTimerState();
   const { pause, resume, adjust, preset, close } = useRestTimerActions();
 
@@ -102,7 +105,7 @@ export function RestTimer() {
     'hover:bg-surface-2 hover:text-fg active:scale-95 disabled:opacity-30 disabled:pointer-events-none';
 
   const presetBase =
-    'flex-1 rounded-lg border border-border py-1.5 text-xs font-semibold text-muted ' +
+    'shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-muted ' +
     'transition-colors hover:border-brand hover:text-brand active:scale-95';
 
   return (
@@ -160,16 +163,20 @@ export function RestTimer() {
           </button>
         </div>
 
-        {/* Fila de presets, ajustes y reset de posición */}
-        <div className="flex gap-1.5 border-t border-border px-3 pb-3 pt-2">
+        {/* Fila de presets, ajustes y reset de posición.
+            Los presets ahora son N (vienen de la base), así que van en una fila con scroll
+            horizontal: −15s y +15s quedan siempre fijos y alcanzables con el pulgar. */}
+        <div className="flex items-center gap-1.5 border-t border-border px-3 pb-3 pt-2">
           <button onClick={() => adjust(-15)} disabled={remaining <= 0} className={presetBase}>
             −15s
           </button>
-          {PRESETS.map((s) => (
-            <button key={s} onClick={() => preset(s)} className={presetBase}>
-              {s < 60 ? `${s}s` : `${s / 60}m`}
-            </button>
-          ))}
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto">
+            {presets.map((p) => (
+              <button key={p.id} onClick={() => preset(p.seconds)} className={presetBase}>
+                {formatPreset(p.seconds)}
+              </button>
+            ))}
+          </div>
           <button onClick={() => adjust(15)} className={presetBase}>
             +15s
           </button>

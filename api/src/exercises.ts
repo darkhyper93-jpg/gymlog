@@ -95,13 +95,18 @@ function parseUpdateBody(body: unknown): UpdateExerciseBody {
   return data;
 }
 
-// GET /exercises — lista SOLO tus ejercicios, el más nuevo primero
+// GET /exercises — lista SOLO tus ejercicios, el más nuevo primero.
+// DECISIÓN: incluye setsCount (vía _count). El borrado múltiple tiene que poder decir ANTES
+// de confirmar cuántas series se llevan puestas en cascada; sin este dato el confirm miente
+// por omisión. Es un subquery por fila, despreciable con decenas de ejercicios.
 exercisesRouter.get('/', async (req, res) => {
   const userId = getUserId(req);
-  const exercises = await prisma.exercise.findMany({
+  const rows = await prisma.exercise.findMany({
     where: { userId },
     orderBy: { createdAt: 'desc' },
+    include: { _count: { select: { sets: true } } },
   });
+  const exercises = rows.map(({ _count, ...ex }) => ({ ...ex, setsCount: _count.sets }));
   ok(res, exercises);
 });
 

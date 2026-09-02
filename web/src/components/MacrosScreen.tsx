@@ -10,7 +10,6 @@ import {
 import { useBodyWeight } from '../hooks/useBodyWeight';
 import { Button, Card, NumberField, SectionLabel } from './ui';
 import { FlameIcon } from './icons';
-import { loadRestBetweenExercises, saveRestBetweenExercises } from './RegisterScreen';
 
 // ─── Helpers de UI ────────────────────────────────────────────────────────────
 
@@ -238,47 +237,6 @@ function ProfileForm({
   );
 }
 
-// ─── RestBetweenConfig ────────────────────────────────────────────────────────
-
-function RestBetweenConfig() {
-  const [value, setValue] = useState(() => String(loadRestBetweenExercises()));
-  const [saved, setSaved] = useState(false);
-
-  function handleSave() {
-    const n = Number(value);
-    if (!Number.isInteger(n) || n <= 0) return;
-    saveRestBetweenExercises(n);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
-  }
-
-  return (
-    <Card className="flex flex-col gap-3">
-      <SectionLabel>Descanso entre ejercicios</SectionLabel>
-      <p className="text-sm text-muted">
-        Tiempo de descanso cuando marcás "última serie de este ejercicio" al registrar.
-      </p>
-      <div className="flex items-end gap-2">
-        <NumberField
-          label="Segundos"
-          value={value}
-          onChange={(e) => { setValue(e.target.value); setSaved(false); }}
-          placeholder="180"
-        />
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={handleSave}
-          className="shrink-0"
-          disabled={!Number.isInteger(Number(value)) || Number(value) <= 0}
-        >
-          {saved ? 'Guardado ✓' : 'Guardar'}
-        </Button>
-      </div>
-    </Card>
-  );
-}
-
 // ─── MacrosScreen ─────────────────────────────────────────────────────────────
 
 export function MacrosScreen() {
@@ -341,7 +299,6 @@ export function MacrosScreen() {
         </Card>
       )}
 
-      <RestBetweenConfig />
     </div>
   );
 }

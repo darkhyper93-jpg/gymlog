@@ -7,10 +7,13 @@ import { Button, Card, IconButton, Modal, Spinner, StateView } from './ui';
 import { ExerciseForm } from './ExerciseForm';
 import {
   AlertTriangleIcon,
+  CheckIcon,
+  CheckSquareIcon,
   DumbbellIcon,
   PencilIcon,
   PlusIcon,
   TrashIcon,
+  XIcon,
 } from './icons';
 
 const OTHERS_KEY = '__otros__';
@@ -41,19 +44,127 @@ function groupExercises(exercises: Exercise[], customGroups: MuscleGroup[]): Sec
   return sections;
 }
 
+function setsLabel(count: number | undefined): string | null {
+  if (count === undefined) return null;
+  if (count === 0) return 'sin series';
+  return count === 1 ? '1 serie' : `${count} series`;
+}
+
 export function ExercisesScreen({ onSelect }: { onSelect: (exercise: Exercise) => void }) {
-  const { exercises, status, error, reload, add, edit, remove } = useExercises();
+  const { exercises, status, error, reload, add, edit, remove, removeMany } = useExercises();
   const { groups: customGroups, add: addGroup, remove: removeGroup } = useMuscleGroups();
   const [adding, setAdding] = useState(false);
 
+  // ─── Modo selección (borrado múltiple) ──────────────────────────────────────
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+
   const sections = useMemo(() => groupExercises(exercises, customGroups), [exercises, customGroups]);
+  const selectedList = useMemo(
+    () => exercises.filter((ex) => selected.has(ex.id)),
+    [exercises, selected],
+  );
+
+  function exitSelection() {
+    setSelecting(false);
+    setSelected(new Set());
+    setConfirming(false);
+    setBulkError(null);
+  }
+
+  function toggleOne(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const allSelected = exercises.length > 0 && selected.size === exercises.length;
+
+  function toggleAll() {
+    setSelected(allSelected ? new Set() : new Set(exercises.map((ex) => ex.id)));
+  }
+
+  async function handleDeleteSelected() {
+    setDeleting(true);
+    setBulkError(null);
+    const { failed } = await removeMany([...selected]);
+    setDeleting(false);
+    setConfirming(false);
+    if (failed.length === 0) {
+      exitSelection();
+      return;
+    }
+    // Los que sí se borraron ya salieron de la lista; quedan seleccionados solo los que
+    // fallaron, para poder reintentar sin volver a buscarlos uno por uno.
+    setSelected(new Set(failed));
+    setBulkError(
+      failed.length === 1
+        ? 'No se pudo borrar 1 ejercicio. Quedó seleccionado para reintentar.'
+        : `No se pudieron borrar ${failed.length} ejercicios. Quedaron seleccionados para reintentar.`,
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
-      <Button onClick={() => setAdding(true)} className="w-full md:ml-auto md:w-auto">
-        <PlusIcon className="h-5 w-5" />
-        Agregar ejercicio
-      </Button>
+      {/* Barra de acciones: en modo selección la reemplaza la barra de selección.
+          sticky top-[68px] = alto exacto del header fijo de la app, para que "Borrar N" siga
+          alcanzable con el pulgar después de scrollear una lista larga. */}
+      {selecting ? (
+        <div
+          className="sticky top-[68px] z-10 -mx-4 flex items-center gap-2.5 border-b border-border
+            bg-surface px-4 py-2.5"
+        >
+          <IconButton aria-label="Salir del modo selección" onClick={exitSelection}>
+            <XIcon className="h-5 w-5" />
+          </IconButton>
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] font-semibold text-fg">
+              {selected.size === 0
+                ? 'Ninguno seleccionado'
+                : selected.size === 1
+                  ? '1 seleccionado'
+                  : `${selected.size} seleccionados`}
+            </p>
+            <button
+              type="button"
+              onClick={toggleAll}
+              className="text-[13px] font-semibold text-brand transition-colors hover:text-brand-strong"
+            >
+              {allSelected ? 'Deseleccionar todos' : 'Seleccionar todos'}
+            </button>
+          </div>
+          <Button
+            variant="danger"
+            disabled={selected.size === 0 || deleting}
+            onClick={() => setConfirming(true)}
+            className="shrink-0 border border-danger/45 bg-danger/10 px-4"
+          >
+            <TrashIcon className="h-[18px] w-[18px]" />
+            Borrar{selected.size > 0 ? ` ${selected.size}` : ''}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 md:flex-row md:justify-end">
+          {status === 'ready' && exercises.length > 0 && (
+            <Button variant="secondary" onClick={() => setSelecting(true)} className="w-full md:w-auto">
+              <CheckSquareIcon className="h-5 w-5" />
+              Seleccionar
+            </Button>
+          )}
+          <Button onClick={() => setAdding(true)} className="w-full md:w-auto">
+            <PlusIcon className="h-5 w-5" />
+            Agregar ejercicio
+          </Button>
+        </div>
+      )}
+
+      {bulkError && <p className="text-sm text-danger">{bulkError}</p>}
 
       {adding && (
         <Modal title="Agregar ejercicio" onClose={() => setAdding(false)}>
@@ -69,6 +180,15 @@ export function ExercisesScreen({ onSelect }: { onSelect: (exercise: Exercise) =
             onCancel={() => setAdding(false)}
           />
         </Modal>
+      )}
+
+      {confirming && (
+        <ConfirmDeleteManyModal
+          exercises={selectedList}
+          deleting={deleting}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void handleDeleteSelected()}
+        />
       )}
 
       {status === 'loading' && <Spinner />}
@@ -116,15 +236,23 @@ export function ExercisesScreen({ onSelect }: { onSelect: (exercise: Exercise) =
               <ul className="flex flex-col gap-4">
                 {section.items.map((ex) => (
                   <li key={ex.id}>
-                    <ExerciseCard
-                      exercise={ex}
-                      customGroups={customGroups}
-                      onCreateGroup={addGroup}
-                      onDeleteGroup={removeGroup}
-                      onEdit={edit}
-                      onDelete={remove}
-                      onSelect={onSelect}
-                    />
+                    {selecting ? (
+                      <SelectableExerciseCard
+                        exercise={ex}
+                        checked={selected.has(ex.id)}
+                        onToggle={() => toggleOne(ex.id)}
+                      />
+                    ) : (
+                      <ExerciseCard
+                        exercise={ex}
+                        customGroups={customGroups}
+                        onCreateGroup={addGroup}
+                        onDeleteGroup={removeGroup}
+                        onEdit={edit}
+                        onDelete={remove}
+                        onSelect={onSelect}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -133,6 +261,118 @@ export function ExercisesScreen({ onSelect }: { onSelect: (exercise: Exercise) =
         </div>
       )}
     </div>
+  );
+}
+
+// Tarjeta en modo selección: TODA la tarjeta es el target táctil (no solo el checkbox), que es
+// lo único que funciona bien eligiendo varios con el pulgar.
+function SelectableExerciseCard({
+  exercise,
+  checked,
+  onToggle,
+}: {
+  exercise: Exercise;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  const sets = setsLabel(exercise.setsCount);
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      onClick={onToggle}
+      className={`w-full cursor-pointer rounded-xl border p-5 text-left shadow-card
+        transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand
+        focus-visible:ring-offset-2 focus-visible:ring-offset-bg
+        ${checked ? 'border-brand bg-brand-soft' : 'border-border bg-surface hover:border-brand'}`}
+    >
+      <div className="flex items-center gap-3.5">
+        <span
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border
+            transition-colors ${checked ? 'border-brand bg-brand text-white' : 'border-border'}`}
+        >
+          {checked && <CheckIcon className="h-3.5 w-3.5" strokeWidth={3.2} />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-lg font-bold text-fg">{exercise.name}</p>
+          {sets && <p className="mt-0.5 text-[13px] text-muted">{sets}</p>}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// Confirmación del borrado múltiple.
+// DECISIÓN: no es el confirm() nativo. La consecuencia real de borrar un ejercicio son las
+// SERIES que se lleva puestas en cascada, y el diálogo del navegador no puede mostrar ese
+// desglose; sin él la confirmación esconde justo lo único irreversible.
+function ConfirmDeleteManyModal({
+  exercises,
+  deleting,
+  onCancel,
+  onConfirm,
+}: {
+  exercises: Exercise[];
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const totalSets = exercises.reduce((acc, ex) => acc + (ex.setsCount ?? 0), 0);
+  const title =
+    exercises.length === 1 ? 'Borrar 1 ejercicio' : `Borrar ${exercises.length} ejercicios`;
+
+  return (
+    <Modal title={title} onClose={onCancel}>
+      <div className="flex flex-col gap-4.5">
+        {totalSets > 0 && (
+          <div className="flex gap-3 rounded-xl border border-danger/35 bg-danger/10 p-3.5">
+            <AlertTriangleIcon className="mt-px h-5 w-5 shrink-0 text-danger" />
+            <p className="text-[13px] leading-relaxed text-fg">
+              Se borran también{' '}
+              <strong className="font-bold">
+                {totalSets === 1 ? '1 serie' : `${totalSets} series`}
+              </strong>{' '}
+              registradas. No se puede deshacer.
+            </p>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+            Se van a borrar
+          </p>
+          <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+            {exercises.map((ex) => (
+              <li
+                key={ex.id}
+                className="flex items-center justify-between gap-3 rounded-lg bg-surface-lowest
+                  px-3.5 py-2.5"
+              >
+                <span className="min-w-0 truncate text-[15px] font-semibold text-fg">{ex.name}</span>
+                <span className="shrink-0 text-[13px] text-muted">
+                  {setsLabel(ex.setsCount) ?? ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="flex gap-2.5">
+          <Button variant="secondary" onClick={onCancel} disabled={deleting} className="flex-1">
+            Cancelar
+          </Button>
+          <Button
+            variant="danger"
+            onClick={onConfirm}
+            disabled={deleting}
+            className="flex-1 border border-danger/45 bg-danger/10"
+          >
+            {deleting ? 'Borrando…' : `Borrar ${exercises.length}`}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -154,11 +394,11 @@ function ExerciseCard({
   onSelect: (exercise: Exercise) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleDelete() {
-    if (!confirm(`¿Borrar "${exercise.name}" y todas sus series?`)) return;
     setDeleting(true);
     setError(null);
     try {
@@ -166,6 +406,7 @@ function ExerciseCard({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo borrar');
       setDeleting(false);
+      setConfirming(false);
     }
   }
 
@@ -182,7 +423,7 @@ function ExerciseCard({
             </IconButton>
             <IconButton
               aria-label="Borrar ejercicio"
-              onClick={handleDelete}
+              onClick={() => setConfirming(true)}
               disabled={deleting}
               className="hover:bg-danger/10 hover:text-danger"
             >
@@ -195,6 +436,17 @@ function ExerciseCard({
         </Button>
         {error && <p className="text-sm text-danger">{error}</p>}
       </Card>
+
+      {/* El borrado de a uno usa el MISMO modal que el múltiple: si el desglose de series hace
+          falta para borrar tres, hace igual de falta para borrar uno. */}
+      {confirming && (
+        <ConfirmDeleteManyModal
+          exercises={[exercise]}
+          deleting={deleting}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => void handleDelete()}
+        />
+      )}
 
       {editing && (
         <Modal title="Editar ejercicio" onClose={() => setEditing(false)}>

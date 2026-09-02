@@ -14,6 +14,7 @@ import { pushRouter } from './push';
 import { importRouter } from './import';
 import { muscleGroupsRouter } from './muscle-groups';
 import { analysisRouter } from './analysis';
+import { timerPresetsRouter } from './timer-presets';
 import { HttpError } from './http';
 
 const app = express();
@@ -58,6 +59,7 @@ app.use('/push', pushRouter); // subscribe/unsubscribe requieren auth internamen
 app.use('/import', requireAuth, importRouter);
 app.use('/muscle-groups', requireAuth, muscleGroupsRouter);
 app.use('/analysis', requireAuth, analysisRouter);
+app.use('/timer-presets', requireAuth, timerPresetsRouter);
 
 // Handler de error central: arma el envelope { success: false, error } con el status correcto.
 // Express 5 propaga el rechazo de las promesas async hasta acá, así que los handlers solo

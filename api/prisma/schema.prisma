@@ -40,6 +40,28 @@ model User {
   bodyWeights      BodyWeight[]
   pushSubscription PushSubscription?
   muscleGroups     MuscleGroup[]
+  timerPresets     TimerPreset[]
+}
+
+// Preset de duración del cronómetro. Vive en la base (y no en localStorage) porque los
+// presets tienen que verse iguales desde el celular, la web y el escritorio, y localStorage
+// es por navegador y por dispositivo.
+model TimerPreset {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  // Duración en segundos.
+  seconds   Int
+  // 'manual' (lo creó el usuario) | 'import' (entró solo desde una rutina importada).
+  // String y no enum, por coherencia con muscleGroup; se valida en el backend.
+  source    String   @default("manual")
+  createdAt DateTime @default(now())
+
+  // Un usuario NO puede tener dos presets con el mismo valor. Este unique es lo que hace
+  // que "si ya existe ese tiempo, no hacer nada" sea cierto de verdad: sin él, dos imports
+  // simultáneos con el mismo descanso pasarían los dos el check y duplicarían el preset.
+  @@unique([userId, seconds])
+  @@index([userId])
 }
 
 model MuscleGroup {

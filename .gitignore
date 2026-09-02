@@ -22,3 +22,8 @@ dist-ssr/
 .claude/*
 !.claude/plans/
 claude/
+
+# Canvas de diseno (artboards .dc.html + el HTML generado, 2.5 MB).
+# Es material de trabajo local y regenerable; las decisiones que importan quedan
+# escritas en la seccion 11 del README.
+design/

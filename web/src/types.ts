@@ -7,6 +7,10 @@ export type Exercise = {
   muscleGroup: string | null; // clave de grupo muscular; null en ejercicios viejos
   restSeconds: number | null; // segundos de descanso objetivo para el timer; null = sin preferencia
   createdAt: string; // ISO date string
+  // Cantidad de series registradas. Opcional a propósito: SOLO viene en GET /exercises, que es
+  // donde el borrado múltiple lo necesita para avisar qué se lleva la cascada. Los Exercise
+  // embebidos en una rutina no lo traen (sería un subquery por ítem sin nadie que lo use).
+  setsCount?: number;
 };
 
 export type WorkoutSet = {
@@ -94,6 +98,18 @@ export type ImportExercise = {
 };
 export type ImportDay = { name: string | null; exercises: ImportExercise[] };
 export type ImportRoutine = { name: string | null; days: ImportDay[] };
+
+// ─── Cronómetro ───────────────────────────────────────────────────────────────
+
+// Preset de duración del cronómetro. Vive en la base (no en localStorage) porque tiene que
+// verse igual desde el celular, la web y el escritorio.
+export type TimerPreset = {
+  id: string;
+  userId: string;
+  seconds: number;
+  source: 'manual' | 'import'; // 'import' = entró solo desde una rutina importada
+  createdAt: string;
+};
 
 // ─── Grupos musculares personalizados ─────────────────────────────────────────
 

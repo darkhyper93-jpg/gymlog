@@ -83,6 +83,17 @@ Post-V2 — autorregulación (rama feat/subir-bajar-peso, 2026-07-01):
   escriben en la base ni tocan el plan. Ver detalle en `.claude/plans/subir-bajar-peso.md`.
 
 
+Cronómetro y multi-delete (rama feat/cronometro-y-multidelete, 2026-09-01):
+· Sección de cronómetro propia, accesible con un icono en el header desde cualquier pantalla.
+  Absorbe el ajuste "Descanso entre ejercicios" que vivía suelto en MacrosScreen.
+· El arranque automático al cargar una serie pasa a ser un toggle (default ON): sigue siendo
+  lo único que funciona sin tocar la pantalla entre serie y serie, pero ahora se puede apagar.
+· Presets de duración por usuario, sincronizados vía API (tabla TimerPreset).
+· Al confirmar un import, cada restSeconds distinto de null se guarda como preset si no
+  existía ya uno con ese valor exacto.
+· Modo selección en Ejercicios para borrar varios de una (N DELETE en paralelo).
+
+
 ══════════════════════════════════════════════════════════════════════════════
 5. STACK (CON QUÉ ESTÁ HECHA)
 ══════════════════════════════════════════════════════════════════════════════
@@ -167,6 +178,15 @@ RoutineDayExercise (ejercicio asignado a un día de rutina) [V2]
 · restSeconds  Int?    — descanso entre series en segundos, override por ítem [importar-rutinas]
 · note         String? — aclaración del ejercicio (tempo, "drop set"…) [importar-rutinas]
 
+TimerPreset (preset de duración del cronómetro) [cronometro]
+· id, userId, seconds (Int), source ('manual' | 'import'), createdAt
+· @@unique([userId, seconds]) — un usuario no puede tener dos presets con el mismo valor.
+  Ese unique es lo que hace cierto el "si ya existe ese tiempo, no hacer nada" del import:
+  sin él, dos imports simultáneos con el mismo descanso pasarían los dos el check y
+  duplicarían el preset.
+· Vive en la base y NO en localStorage porque los presets tienen que verse iguales desde el
+  celular, la web y el escritorio; localStorage es por navegador y por dispositivo.
+
 UserAchievement (logro desbloqueado) [V2]
 · id, userId, key (clave del logro estático en achievements.ts), unlockedAt
 · @@unique([userId, key]) — no se pueden duplicar logros
@@ -181,7 +201,9 @@ userId en todos los endpoints.
 
 Ya implementados (probados de punta a punta):
 · GET    /health               — chequeo de que el server está vivo
-· GET    /exercises            — lista todos los ejercicios (más nuevo primero)
+· GET    /exercises            — lista todos los ejercicios (más nuevo primero).
+                                 Incluye setsCount (series registradas) para que el
+                                 borrado múltiple pueda avisar qué se lleva la cascada.
 · POST   /exercises            — crea un ejercicio { name, target?, muscleGroup, restSeconds? }
 · PATCH  /exercises/:id        — edita nombre, objetivo, grupo o restSeconds de un ejercicio
 · DELETE /exercises/:id        — borra un ejercicio (y sus series, por cascade)
@@ -230,6 +252,12 @@ Importar rutinas [importar-rutinas]:
   422 (archivo corrupto o salida del LLM inválida) · 503 (falta GEMINI_API_KEY) ·
   504 (Gemini superó los 90s) · 502 (Gemini saturado o error real, ya con un reintento hecho)
 
+Cronómetro [cronometro]:
+· GET    /timer-presets        — presets del usuario, ordenados por duración
+· POST   /timer-presets        — crea { seconds }; IDEMPOTENTE: si ya existe ese valor
+                                 devuelve el que ya estaba (200) en vez de fallar
+· DELETE /timer-presets/:id    — borra un preset propio
+
 Logros [V2]:
 · GET    /achievements         — todas las defs + estado desbloqueado del usuario
 
@@ -274,7 +302,8 @@ gymlog/
         │                        el envelope y adjunta el JWT
         ├── hooks/               un hook de datos por entidad
         ├── components/          pantallas y UI (ui.tsx = Modal, StateView, Spinner…)
-        ├── timer/               contexto del timer de descanso
+        ├── timer/               contexto del timer de descanso, preferencias por
+        │                        dispositivo (timerSettings.ts) y formato de duración
         └── sw.ts                service worker (PWA)
 
 Regla: un archivo de rutas por entidad, sin controller/service/repository. Ver §3.
@@ -495,6 +524,54 @@ Pendiente / próximo:
   poder alcanzar cdn.sheetjs.com.
 · [hardening] gemini-2.5-flash-lite ya NO está disponible para cuentas nuevas (404 de la API),
   así que no es una alternativa para abaratar/acelerar el import.
+
+· [cronometro] Presets en la base, no en localStorage. El requisito era que se
+  sincronicen entre celular, web y escritorio, y localStorage no puede hacerlo: es por origen
+  y por navegador. De ahí la tabla TimerPreset. El resto de la config del timer (posición del
+  widget, estado de la cuenta, toggle de arranque automático y el descanso entre ejercicios)
+  SÍ sigue en localStorage: son preferencias por dispositivo, no datos del usuario.
+· [cronometro] POST /timer-presets es idempotente: si ya existe un preset con ese valor
+  devuelve el existente en vez de tirar 409. Así el auto-guardado del import y el alta manual
+  usan el mismo camino sin que el cliente tenga que preguntar antes si existe.
+· [import] La transacción de /import/commit estaba haciendo ~2 idas y vueltas POR EJERCICIO
+  (findFirst + create) más un create por ítem. Con una rutina de 4 días × 8 ejercicios eran
+  más de 60 roundtrips contra el pooler de Supabase y se comía el timeout de 5s de Prisma:
+  P2028 "Transaction not found", o sea que NINGÚN import de tamaño real llegaba a cerrar.
+  Ahora el paso 1 son 3 queries fijas (traer los ejercicios del usuario, cruzarlos en memoria,
+  createMany de los que faltan) y los ítems entran en un solo createMany. Medido después del
+  arreglo: 5,7s en caliente, así que además se subió el timeout a 20s (maxWait 10s) porque el
+  default seguía quedando corto con la base en otro continente.
+· [import] El tope de presets que puede sumar un solo import es 12 (MAX_PRESETS_POR_IMPORT).
+  El rango 5..3600 acota cada valor pero no cuántos entran: con los topes del preview
+  (14 días × 40 ejercicios) un commit armado a mano podía meter 560 presets y dejar la grilla
+  del cronómetro inservible, con borrado de a uno. Se ordena antes de cortar para que
+  sobrevivan los descansos cortos, que son los que se usan de verdad.
+· [cronometro] Al cerrar sesión el hook de presets vacía la lista. Sin eso, si en el mismo
+  navegador entra otro usuario, ve los presets del anterior hasta que resuelve el GET.
+· [cronometro] El auto-guardado de presets del import corre DENTRO de la transacción de
+  /import/commit, con createMany({ skipDuplicates: true }). No cambia la respuesta del
+  endpoint (sigue devolviendo la rutina) para no romper el frontend: la pantalla del
+  cronómetro recarga sus presets sola.
+· [cronometro] El arranque automático quedó como toggle con default ON, no eliminado. Era la
+  única parte de la app que funciona sin tocar la pantalla justo cuando estás entre serie y
+  serie con una mano; sacarlo del todo era una regresión de UX disfrazada de simplificación.
+· [cronometro] Los presets se borran desde un modo "Editar" de la grilla, NO con long-press
+  como decía el diseño original. El long-press pelea con el menú contextual de iOS Safari y no
+  tiene camino de teclado; el toggle "Editar / Listo" es descubrible y accesible.
+· [cronometro] Los presets se cargan UNA vez en App y bajan por prop al widget flotante y a la
+  sección de cronómetro. Con un hook por componente serían dos GET por arranque y dos listas
+  que se desincronizan al agregar o borrar un preset.
+· [cronometro] El widget flotante pasó a tener la fila de presets con scroll horizontal: los
+  presets ahora son N (vienen de la base) y ya no entran repartiéndose el ancho. −15s y +15s
+  quedan fijos a los costados.
+· [multi-delete] Se resuelve con N DELETE /exercises/:id en paralelo (Promise.allSettled),
+  sin endpoint batch: reusa el endpoint que ya existe y su scoping por userId. Si alguno
+  falla, se informa cuáles y se recargan los que sí se borraron. El confirm dejó de ser el
+  confirm() nativo porque tiene que decir cuántas SERIES se llevan en cascada, que es la
+  consecuencia real y el navegador no la puede mostrar.
+· [multi-delete] El borrado de a UNO usa el mismo modal de confirmación que el múltiple. Si el
+  desglose de series hace falta para borrar tres, hace igual de falta para borrar uno; mantener
+  el confirm() nativo en ese camino dejaba la mitad de los borrados sin la advertencia.
 
 ══════════════════════════════════════════════════════════════════════════════
 12. DEPLOY (PRODUCCIÓN: SUPABASE + RENDER)
