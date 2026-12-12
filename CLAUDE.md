@@ -1,7 +1,6 @@
 # GYMLOG — CLAUDE.md
 # Instrucciones de comportamiento para agentes de IA
 # Fuente de verdad del proyecto: README.md (léelo primero, siempre)
-# (Mové este archivo a la raíz de gymlog y renombralo CLAUDE.md)
 
 ---
 
@@ -15,15 +14,31 @@ stack, el modelo de datos, los endpoints, el estado actual y el roadmap. Este ar
 define *cómo* comportarte; el *qué* está en el documento maestro.
 
 **Principio rector:** es una app chica y personal. Mantené todo simple y proporcional al
-tamaño. No sobre-ingenierices. La disciplina es: núcleo primero, postre después.
+tamaño. No sobre-ingenierices. V1, V2 y V3 ya están en producción y en uso (README §10): todo
+lo nuevo se agrega sin romper lo que ya anda.
+
+---
+
+## LA BASE ES LA DE PRODUCCIÓN
+
+La única base es Postgres en Supabase, y es la de producción: la usa la app real. Por eso:
+
+- **Nunca correr `npx prisma db push` (ni ninguna migración, ni `prisma migrate`) sin el OK
+  explícito del dueño.** Se prepara el cambio en `schema.prisma`, se frena y se pide permiso.
+- Ojo: el start command de Render corre `npx prisma db push` en cada deploy. Un cambio de
+  `schema.prisma` que llega a `main` se aplica a producción en el próximo deploy, así que un
+  PR que toca el schema también necesita ese OK.
+- Para probar endpoints contra la base sin ensuciarla: registrar un usuario temporal
+  `probe-e2e-<timestamp>`, correr el flujo y borrarlo al final (`onDelete: Cascade` se lleva
+  todo). Confirmar después que el conteo de usuarios reales no cambió.
 
 ---
 
 ## REGLAS ANTES DE ESCRIBIR CÓDIGO
 
 1. Verificar en qué punto del **roadmap** está el desarrollo (sección 10 del doc maestro).
-2. Confirmar que lo pedido está **dentro del alcance del V1** (sección 4). Si es "postre", no
-   implementarlo sin aprobación explícita.
+2. Confirmar que lo pedido está en el documento maestro. Si no está, se pregunta antes de
+   implementarlo (ver "Cuando lo pedido no está en el documento maestro").
 3. Identificar dependencias: qué tiene que existir antes para que esto funcione.
 4. Verificar la ruta exacta donde va cada archivo (sección 8, estructura de carpetas).
 
@@ -65,7 +80,7 @@ tamaño. No sobre-ingenierices. La disciplina es: núcleo primero, postre despu�
 ## ORDEN DE IMPLEMENTACIÓN (por feature)
 
 ```
-1. Modelo de datos: tablas en api/prisma/schema.prisma  (+ npx prisma db push)
+1. Modelo de datos: tablas en api/prisma/schema.prisma  (db push SOLO con OK del dueño)
 2. Backend: endpoints en api/src/<entidad>.ts (montarlos en server.ts)
 3. Probar los endpoints (Invoke-RestMethod / navegador) antes de tocar el frontend
 4. Frontend: función de API que consume el endpoint
@@ -75,13 +90,40 @@ tamaño. No sobre-ingenierices. La disciplina es: núcleo primero, postre despu�
 
 ---
 
+## TRAMPAS CONOCIDAS (aprendidas en este repo)
+
+- **Render no redeploya solo tras un push:** después de mergear a `main`, recordarle al dueño
+  que dispare el deploy a mano (backend y frontend).
+- **Un 500 no dice nada:** el handler de error central de `server.ts` no loguea. Para
+  diagnosticar, poner un `console.error(err)` temporal (copiar antes `server.ts` y restaurarlo
+  desde la copia, no de memoria).
+- **Transacciones de Prisma:** mueren a los 5 s por defecto y la base está en otro continente.
+  Contar los roundtrips dentro de `$transaction`; batchear con `findMany`/`createMany` antes de
+  subir el timeout.
+- **`@prisma/client` carga `api/.env` al importarse.** Para testear un guard que depende de una
+  env var, forzarla a `''` (con `delete`, Prisma la vuelve a cargar y el test miente).
+- **Gemini free tier:** la latencia la domina la cola, no el tamaño del input (la misma request
+  tardó de 27 a 68 s). Presupuesto de 90 s y un reintento ante 429/5xx.
+- **`WorkoutSet` no tiene `userId`:** el dueño se resuelve por el ejercicio
+  (`findFirst where { id, exercise: { userId } }`).
+- **Zona horaria:** Render corre en UTC y Uruguay es UTC-3. Para cualquier "día", usar los
+  helpers de `api/src/time.ts`; nunca `getDate()`/`setHours()` en el backend.
+- **`pdf-parse` es v2 (ESM):** `new PDFParse({ data: buffer })` y `.getText()`.
+- **En la máquina del dueño (Windows):** `prisma generate` da EPERM si hay procesos node vivos
+  (matarlos, salvo Vite). En Bash usar rutas `/c/...` y absolutas. En PowerShell, mensajes de
+  commit con `@'...'@` y sin `<` ni `>`.
+- Ante una duda de fondo, frenar y preguntar antes de seguir.
+
+---
+
 ## LO QUE NUNCA DEBÉS HACER
 
 - ❌ `any` en TypeScript sin justificación con comentario.
 - ❌ Subir Prisma a 7.x (rompe la config y el import del cliente). Queda fijado en 6.x.
-- ❌ Implementar features "postre" (gráficos, PRs, gamificación, rutina semanal, etc.) antes de
-  que el núcleo del V1 funcione y se use.
-- ❌ Cambiar el stack (React+Vite+Tailwind / Express+TS / Prisma+SQLite→Postgres) por otra cosa.
+- ❌ Correr `prisma db push` o cualquier migración sin el OK explícito del dueño (la base es
+  producción).
+- ❌ Cambiar el stack (React+Vite+Tailwind / Express+TS / Prisma 6 + Postgres en Supabase) por
+  otra cosa.
 - ❌ Inventar las 3 capas de Bract en una app de dos tablas. Mantenerlo liviano.
 - ❌ Endpoint sin envelope `{ success, data }`.
 - ❌ Componente sin estado de carga; lista vacía sin un "empty state".
@@ -99,9 +141,8 @@ Respondé así:
 ```
 "[Feature] no está en el alcance actual (README.md).
 Para sumarla necesito definir:
-1. ¿Es núcleo del V1 o es postre?
-2. ¿Qué datos/tablas necesita?
-3. ¿Qué endpoints requiere?
+1. ¿Qué datos/tablas necesita?
+2. ¿Qué endpoints requiere?
 ¿Actualizamos el documento maestro primero?"
 ```
 
@@ -123,7 +164,7 @@ documento maestro.
 ## CHECKLIST ANTES DE DECLARAR UNA TAREA COMPLETA
 
 ```
-□ Modelo de datos actualizado y db push corrido (si la tarea tocó tablas)
+□ Modelo de datos actualizado y db push corrido con OK del dueño (si la tarea tocó tablas)
 □ Backend: endpoints con envelope { success, data } correcto
 □ Endpoints probados de verdad (no asumidos)
 □ Frontend: api/ tipada que consume el endpoint

@@ -3,7 +3,7 @@ GYMLOG — DOCUMENTO MAESTRO DEL PROYECTO
 Este archivo es la fuente de verdad de la app. Resume qué es, para quién, con qué está hecha,
 cómo está organizada, qué endpoints tiene, en qué estado está y qué falta. Si abrís un chat
 nuevo o volvés en otra sesión, leer esto te pone al día en dos minutos. (Nombre "gymlog" es
-provisional, podés cambiarlo. Movelo a tu carpeta gymlog, por ejemplo como README.md.)
+provisional, podés cambiarlo.)
 
 
 ══════════════════════════════════════════════════════════════════════════════
@@ -114,9 +114,9 @@ Base de datos:
 · Prisma como ORM (el traductor entre el código y la base). Versión fijada en 6.x —
   IMPORTANTE: no subir a Prisma 7, que cambia el formato (config nuevo y cliente en otra
   carpeta) y rompe esta configuración.
-· En desarrollo: SQLite, un solo archivo local (dev.db). Cero configuración de nube.
-· En producción (al desplegar): se cambia a PostgreSQL en Supabase. Prisma hace ese cambio
-  casi con una sola línea.
+· Una sola base: PostgreSQL en Supabase, que es la de producción (el schema tiene
+  provider = "postgresql"). Al principio se desarrolló con SQLite; ya no se usa.
+  IMPORTANTE: no correr `prisma db push` ni migraciones sin el OK del dueño (ver CLAUDE.md).
 
 Infraestructura / herramientas:
 · Git + GitHub para versionar el código.
@@ -318,7 +318,7 @@ Requisitos: Node instalado. En PowerShell, una sola vez, permitir scripts:
 
 Backend (dentro de api/):
 · Instalar dependencias (solo la primera vez):  npm install
-· Crear/actualizar la base a partir del schema:  npx prisma db push
+· Crear/actualizar la base a partir del schema:  npx prisma db push   (es PRODUCCIÓN: solo con OK del dueño)
 · Levantar el server:                            npm run dev   (queda en http://localhost:4000)
 · Ver la base con interfaz visual (opcional):    npx prisma studio
 
